@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Battle City: Infinite Levels</title>
+    <style>
+        body { background: #111; color: #fff; display: flex; flex-direction: column; align-items: center; font-family: 'Courier New', monospace; margin: 0; overflow: hidden; }
+        canvas { border: 4px solid #444; background: #000; image-rendering: pixelated; box-shadow: 0 0 20px #000; }
+        .ui { margin: 10px; font-size: 18px; text-align: center; line-height: 1.4; color: #0f0; }
+        .respawn-timer { color: #ff4444; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="ui">
+        УРОВЕНЬ: <span id="lvl">1</span> | СЧЕТ: <span id="score">0</span> | ВРАГИ: <span id="en-left">0</span><br>
+        <span id="p1-status">P1: Готов</span> | <span id="p2-status">P2: Готов</span>
+    </div>
+    <canvas id="gameCanvas" width="520" height="520"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const TILE = 20;
+
+let currentLevel = 1;
+let score = 0;
+let enemiesToSpawn = 5;
+let enemiesOnMap = [];
+let map = [];
+let metalHP = {};
+let gameOver = false;
+
+const players = [
+    { id: 1, x: 140, y: 480, dir: 'up', bullets: [], cd: 0, color: "#ff0", dead: false, respawnIn: 0, speed: 2, maxBullets: 1 },
+    { id: 2, x: 340, y: 480, dir: 'up', bullets: [], cd: 0, color: "#0f0", dead: false, respawnIn: 0, speed: 2, maxBullets: 1 }
+];
+
+const keys = {};
+window.onkeydown = e => keys[e.code] = true;
+window.onkeyup = e => keys[e.code] = false;
+
+// Генерация новой карты для каждого уровня
+function initMap() {
+    map = Array(26).fill().map(() => Array(26).fill(0));
+    metalHP = {};
+    
+    // Случайные кирпичи (тип 1)
+    for(let y = 1; y < 23; y++) {
+        for(let x = 1; x < 25; x++) {
+            // Шанс появления блока зависит от уровня
+            if(Math.random() < 0.15 + (currentLevel * 0.01)) {
+                // Не спавним блоки там, где стоят игроки или база
+                if(!(y > 20 && x > 5 && x < 20) && !(y < 4)) {
+                    map[y][x] = 1;
+                }
+            }
+        }
+    }
+
+    // Защита базы (Орел) - всегда статична
+    map[25][12] = 9;
+    const iron = [[25,11],[25,13],[24,11],[24,12],[24,13]];
+    iron.forEach(([y,x]) => { map[y][x] = 2; metalHP[`${y}-${x}`] = 5; });
+}
+
+function canMove(obj, nx, ny) {
+    if (nx < 0 || nx + TILE > canvas.width || ny < 0 || ny + TILE > canvas.height) return false;
+    let tx1 = Math.floor(nx/TILE), ty1 = Math.floor(ny/TILE);
+    let tx2 = Math.floor((nx+TILE-0.1)/TILE), ty2 = Math.floor((ny+TILE-0.1)/TILE);
+    if (map[ty1][tx1] || map[ty1][tx2] || map[ty2][tx1] || map[ty2][tx2]) return false;
+    
+    let all = [...players.filter(p => !p.dead), ...enemiesOnMap];
+    for (let t of all) {
+        if (t === obj) continue;
+        if (nx < t.x+TILE && nx+TILE > t.x && ny < t.y+TILE && ny+TILE > t.y) return false;
+    }
+    return true;
+}
+
+function shoot(obj) {
+    if (obj.cd > 0 || obj.bullets.length >= obj.maxBullets) return;
+    obj.bullets.push({ x: obj.x+TILE/2, y: obj.y+TILE/2, dir: obj.dir });
+    obj.cd = 30;
+}
+
+function nextLevel() {
+    currentLevel++;
+    if(currentLevel > 10) { alert("ПОБЕДА! ВЫ ПРОШЛИ ВСЕ УРОВНИ!"); location.reload(); return; }
+    enemiesToSpawn = currentLevel * 5;
+    players.forEach(p => { p.speed += 0.3; p.maxBullets += 1; p.x = p.id===1?140:340; p.y=480; });
+    initMap();
+}
+
+function update() {
+    if (gameOver) return;
+
+    players.forEach(p => {
+        if (p.dead) {
+            if (Date.now() > p.respawnIn) { p.dead = false; p.x = p.id===1?140:340; p.y=480; }
+            return;
+        }
+        let dx=0, dy=0;
+        if (p.id === 1) {
+            if (keys['ArrowUp']) { p.dir='up'; dy=-p.speed; }
+            else if (keys['ArrowDown']) { p.dir='down'; dy=p.speed; }
+            else if (keys['ArrowLeft']) { p.dir='left'; dx=-p.speed; }
+            else if (keys['ArrowRight']) { p.dir='right'; dx=p.speed; }
+            if (keys['Enter']) shoot(p);
+        } else {
+            if (keys['KeyW']) { p.dir='up'; dy=-p.speed; }
+            else if (keys['KeyS']) { p.dir='down'; dy=p.speed; }
+            else if (keys['KeyA']) { p.dir='left'; dx=-p.speed; }
+            else if (keys['KeyD']) { p.dir='right'; dx=p.speed; }
+            if (keys['Space']) shoot(p);
+        }
+        if ((dx || dy) && canMove(p, p.x+dx, p.y+dy)) { p.x += dx; p.y += dy; }
+        if (p.cd > 0) p.cd--;
+    });
+
+    if (enemiesToSpawn > 0 && enemiesOnMap.length < 4 && Math.random() < 0.01) {
+        let isBoss = (currentLevel === 5 || currentLevel === 10) && enemiesToSpawn === 1;
+        enemiesOnMap.push({ 
+            x: Math.random() > 0.5 ? 20 : 480, y: 20, dir: 'down', bullets: [], cd: 0, 
+            hp: isBoss ? (currentLevel===5?5:15) : 1, 
+            isBoss: isBoss, timer: 0 
+        });
+        enemiesToSpawn--;
+    }
+
+    enemiesOnMap.forEach(en => {
+        if (!en.timer || en.timer <= 0) {
+            let target = Math.random() < 0.7 ? {x: 12*TILE, y: 25*TILE} : players.find(p=>!p.dead) || {x:12*TILE, y:25*TILE};
+            let dx = target.x - en.x, dy = target.y - en.y;
+            en.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+            en.timer = 40;
+        }
+        en.timer--;
+        let mx=0, my=0, s = en.isBoss ? 0.8 : 1.2;
+        if(en.dir==='up') my=-s; if(en.dir==='down') my=s; if(en.dir==='left') mx=-s; if(en.dir==='right') mx=s;
+        if(canMove(en, en.x+mx, en.y+my)) { en.x += mx; en.y += my; } else { en.timer=0; shoot(en); }
+        if(Math.random()<0.02) shoot(en);
+        en.cd--;
+    });
+
+    [...players, ...enemiesOnMap].forEach(owner => {
+        owner.bullets?.forEach((b, bi) => {
+            let spd = 5;
+            if(b.dir==='up') b.y-=spd; if(b.dir==='down') b.y+=spd;
+            if(b.dir==='left') b.x-=spd; if(b.dir==='right') b.x+=spd;
+
+            let tx = Math.floor(b.x/TILE), ty = Math.floor(b.y/TILE);
+            if(tx<0 || tx>=26 || ty<0 || ty>=26) owner.bullets.splice(bi, 1);
+            else if(map[ty] && map[ty][tx]) {
+                let t = map[ty][tx];
+                if(t===9) { gameOver=true; alert("БАЗА УНИЧТОЖЕНА!"); location.reload(); }
+                if(t===1) map[ty][tx]=0;
+                if(t===2) { metalHP[`${ty}-${tx}`]--; if(metalHP[`${ty}-${tx}`]<=0) map[ty][tx]=0; }
+                owner.bullets.splice(bi, 1);
+            }
+
+            if(players.includes(owner)) {
+                enemiesOnMap.forEach((en, ei) => {
+                    if(b.x > en.x && b.x < en.x+TILE && b.y > en.y && b.y < en.y+TILE) {
+                        en.hp--; if(owner.bullets[bi]) owner.bullets.splice(bi, 1);
+                        if(en.hp<=0) { enemiesOnMap.splice(ei, 1); score+=100; if(enemiesToSpawn===0 && enemiesOnMap.length===0) nextLevel(); }
+                    }
+                });
+            } else {
+                players.forEach(p => {
+                    if(!p.dead && b.x > p.x && b.x < p.x+TILE && b.y > p.y && b.y < p.y+TILE) {
+                        p.dead = true; p.respawnIn = Date.now() + 10000; owner.bullets.splice(bi, 1);
+                    }
+                });
+            }
+        });
+    });
+
+    document.getElementById('lvl').innerText = currentLevel;
+    document.getElementById('score').innerText = score;
+    document.getElementById('en-left').innerText = enemiesToSpawn + enemiesOnMap.length;
+    players.forEach((p, i) => {
+        let el = document.getElementById(`p${i+1}-status`);
+        el.innerHTML = p.dead ? `P${i+1}: <span class="respawn-timer">${Math.ceil((p.respawnIn-Date.now())/1000)}с</span>` : `P${i+1}: ОК (${p.maxBullets}п)`;
+    });
+}
+
+function draw() {
+    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    for(let y=0; y<26; y++) {
+        for(let x=0; x<26; x++) {
+            if(map[y][x]===1) { ctx.fillStyle="#a52a2a"; ctx.fillRect(x*TILE+1,y*TILE+1,TILE-2,TILE-2); }
+            if(map[y][x]===2) { ctx.fillStyle="#448"; ctx.fillRect(x*TILE+1,y*TILE+1,TILE-2,TILE-2); ctx.strokeStyle="#fff"; ctx.strokeRect(x*TILE+4,y*TILE+4,TILE-8,TILE-8); }
+            if(map[y][x]===9) { ctx.fillStyle="#ffd700"; ctx.beginPath(); ctx.arc(x*TILE+TILE/2,y*TILE+TILE/2,TILE/2,0,7); ctx.fill(); }
+        }
+    }
+    players.forEach(p => {
+        if(p.dead) return;
+        ctx.fillStyle=p.color; ctx.fillRect(p.x,p.y,TILE,TILE);
+        ctx.fillStyle="#fff";
+        if(p.dir==='up') ctx.fillRect(p.x+8,p.y-5,4,10); if(p.dir==='down') ctx.fillRect(p.x+8,p.y+15,4,10);
+        if(p.dir==='left') ctx.fillRect(p.x-5,p.y+8,10,4); if(p.dir==='right') ctx.fillRect(p.x+15,p.y+8,10,4);
+    });
+    enemiesOnMap.forEach(en => {
+        ctx.fillStyle = en.isBoss ? "#f0f" : "#777"; ctx.fillRect(en.x, en.y, TILE, TILE);
+        ctx.fillStyle = "#f00";
+        if(en.dir==='up') ctx.fillRect(en.x+8,en.y-5,4,10); if(en.dir==='down') ctx.fillRect(en.x+8,en.y+15,4,10);
+        if(en.dir==='left') ctx.fillRect(en.x-5,en.y+8,10,4); if(en.dir==='right') ctx.fillRect(en.x+15,en.y+8,10,4);
+    });
+    ctx.fillStyle="#fff";
+    [...players, ...enemiesOnMap].forEach(o => o.bullets?.forEach(b => ctx.fillRect(b.x-2,b.y-2,4,4)));
+    update();
+    requestAnimationFrame(draw);
+}
+initMap();
+draw();
+</script>
+</body>
+</html>
+
+
+
+
